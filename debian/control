@@ -8,7 +8,19 @@ Build-Depends:
  debhelper-compat (= 13),
  file,
  git,
- golang-go (>= 2:1.22~),
+# THE TOOLCHAIN, and the one place its version is chosen: it comes from this
+# estate's own registry, built and published by the golang-toolchain-debian
+# repository, because the archive's newest Go is short of the standard-library
+# fix the publication scan requires and no external repository carried one
+# that was not. .forgejo/registry-upload adds that registry when it sees this
+# name, and debian/rules reads the series back out of it.
+#
+# THE NAME IS THE SERIES, NOT THE PATCH RELEASE, which is what makes Go's
+# security cadence survivable: 1.27.4 to 1.27.5 is a republish of that one
+# package and a rebuild here, with no change to this line. It also carries
+# the 1.27-or-newer guarantee the ML-DSA build constraint needs; see
+# debian/rules.
+ golang-1.27,
  help2man,
  libc6-dev,
  patch,

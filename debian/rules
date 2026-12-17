@@ -6,10 +6,10 @@
 #   * the upstream source release and its checksum (debian/upstream-tarball);
 #   * the golang.org/x/crypto change that implements the composite algorithm,
 #     by immutable Gerrit ref and by commit (debian/upstream-crypto-cl);
-#   * the Go toolchain, through GOTOOLCHAIN, which the distribution's own go
-#     downloads and verifies against the checksum database. ML-DSA is in the
-#     standard library from Go 1.27, and of the three target series only
-#     stonking packages a 1.27, so this is not a nicety;
+#   * the Go toolchain, through the versioned golang-1.27 in debian/control,
+#     which apt installs from this estate's own registry. ML-DSA is in the
+#     standard library from Go 1.27, and of the target series only stonking
+#     packages a 1.27, so this is not a nicety;
 #   * the version string the binary reports.
 #
 # The release tarball is used rather than a git clone of the tag because it
@@ -39,7 +39,29 @@ CRYPTO = $(CURDIR)/build-crypto
 # composite algorithm compiles to the "unsupported" stub instead. That is the
 # silent failure this whole package is built to avoid, so the toolchain is
 # pinned rather than taken from the series.
-GOTOOLCHAIN = go1.27.4
+#
+# IT IS NOW AN APT PACKAGE, from this estate's own registry, which
+# .forgejo/registry-upload configures inside the build container when
+# debian/control asks for it. It replaces the GOTOOLCHAIN=go1.27.4 this used
+# to set, which made Go fetch that toolchain itself on every build. Six
+# advisories landed against 1.27.4 on 2026-12-11 (CVE-2026-97044, -97047,
+# -97048, -97049, -97050 and -97053, all fixed in 1.27.5), and the scan of
+# the built binary reads the standard library out of it, so the compiler is a
+# security-relevant dependency with its own clock. Naming the series in
+# debian/control rather than a patch release here means the next such release
+# is a republish of golang-1.27 and a rebuild, with no edit to this file --
+# and the golang-1.27 name still carries the 1.27-or-newer guarantee the
+# paragraph above needs.
+#
+# Which Go is read back out of debian/control, so the version is declared in
+# one place; ":=" because this shells out, and a recursive variable would
+# re-run grep at every reference.
+GO_MM := $(shell grep -oE '\bgolang-1\.[0-9]+' debian/control | head -1 | sed 's/^golang-//')
+export GOROOT := /usr/lib/go-$(GO_MM)
+export PATH := $(GOROOT)/bin:$(PATH)
+# "local" so the build uses the toolchain apt installed and never downloads
+# another. GOPROXY stays on, because the module pins below are fetched.
+export GOTOOLCHAIN := local
 
 # What the binary reports, and what the admin panel and the API show.
 #
@@ -61,15 +83,24 @@ FORGEJO_VERSION = $(UPSTREAM)+$(GITEA_COMPATIBILITY).mldsa-pq3
 # Forgejo does not mount that middleware, and the finding is not reachable
 # through it; 5.4.0 is the fix and is taken anyway.
 #
-# One entry, and the x/ modules are deliberately NOT listed beside it. The
-# substituted x/crypto requires x/sys 0.50.0 and x/text 0.44.0 where Forgejo
-# 17.0.2 pins 0.49.0 and 0.43.0, and minimal version selection raises both on
-# its own once the replacement is in place -- measured. Pinning them here as
-# well was worse than redundant: it produced a go.sum missing entries for
-# x/sync and x/mod, whose selected versions moved with them, and the build
-# then stopped with "missing go.sum entry for module providing package
-# golang.org/x/sync/errgroup". Let the resolver do it.
-GO_MODULE_PINS = github.com/go-chi/chi/v5@v5.4.0
+# x/sys AND x/text ARE STILL NOT LISTED, and that is the rule this file keeps
+# where it can. The substituted x/crypto requires x/sys 0.50.0 and x/text
+# 0.44.0 where Forgejo 17.0.2 pins 0.49.0 and 0.43.0, and minimal version
+# selection raises both on its own once the replacement is in place --
+# measured. Pinning them here as well was worse than redundant: it produced a
+# go.sum missing entries for x/sync and x/mod, whose selected versions moved
+# with them, and the build then stopped with "missing go.sum entry for module
+# providing package golang.org/x/sync/errgroup". Let the resolver do it.
+#
+# x/net IS THE EXCEPTION, from 2026-12-17, because the resolver does not do
+# it: nothing in the graph raises x/net, so the build stayed on 0.62.0 and
+# the scan of the built binary reported CVE-2026-97044 and -97047 against it
+# even with the toolchain at 1.27.5. THESE ARE THE SAME TWO CVES the newer
+# standard library clears -- x/net carries its own copy of that net/http
+# code -- so the compiler alone is not enough. 0.64.0 is the fix; 0.65.0 is
+# current. Listed only because it was measured not to move on its own, which
+# is the test the paragraph above sets.
+GO_MODULE_PINS = github.com/go-chi/chi/v5@v5.4.0 golang.org/x/net@v0.65.0
 
 # bindata so the binary carries its own templates, public assets, options and
 # migrations and needs nothing unpacked beside it; sqlite because this
@@ -87,10 +118,10 @@ export GOCACHE = $(CURDIR)/debian/.gobuild
 # moves it. Dropping it would make a build faster and the forge slower while
 # one runs.
 export GOFLAGS = -mod=mod -p=2
-export GOTOOLCHAIN
 # Upstream's Makefile defaults GO to $(shell go env GOROOT)/bin/go, which
 # resolves at parse time and hides a toolchain download inside a $(shell).
-# Naming the command instead leaves the switch to GOTOOLCHAIN, per command.
+# Naming the command instead leaves the choice to GOROOT and PATH above, so
+# every command runs the apt-installed toolchain and none downloads another.
 export GO = go
 # EXECUTABLE is deliberately left at upstream's default, "gitea". Setting it
 # to "forgejo" makes the Makefile's own `forgejo: $(EXECUTABLE)` rule become
