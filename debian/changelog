@@ -1,3 +1,24 @@
+forgejo (1:17.0.2+mldsa2-2) UNRELEASED; urgency=medium
+
+  * Take the Go toolchain from this estate's own registry instead of letting
+    GOTOOLCHAIN fetch it mid-build. debian/control now build-depends on
+    golang-1.27, which golang-toolchain-debian publishes, and debian/rules
+    sets GOTOOLCHAIN=local so the build uses that and downloads nothing. The
+    name still carries the 1.27-or-newer guarantee the ML-DSA build
+    constraint needs.
+  * Rebuild against Go 1.27.5, clearing the six standard-library findings
+    that blocked a rebuild of mldsa2-1: CVE-2026-97044, -97047, -97048,
+    -97049, -97050 and -97053, all fixed in 1.27.5.
+  * Pin x/net 0.65.0. Nothing in the module graph raises it, so the build
+    stayed on 0.62.0 and the scan reported CVE-2026-97044 and -97047 against
+    it even with the toolchain at 1.27.5: x/net carries its own copy of the
+    net/http code those two are in, so the compiler alone does not clear
+    them. x/sys and x/text are still left to the resolver, as before.
+  * Stop building for noble, and build on resolute instead. No host this
+    estate configures runs 24.04, so the glibc floor rises to resolute's.
+
+ -- Robert August Vincent II (Bob) <pillarsdotnet@gmail.com>  Thu, 17 Dec 2026 16:03:23 -0500
+
 forgejo (1:17.0.2+mldsa2-1) UNRELEASED; urgency=medium
 
   * Add patches/forgejo/0002, which holds FetchTask open until a job is
