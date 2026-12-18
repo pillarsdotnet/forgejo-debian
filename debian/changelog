@@ -23,6 +23,13 @@ forgejo (1:17.0.2+mldsa2-4) UNRELEASED; urgency=medium
   * Stop deleting vendor/. Upstream does not commit one; it came from the
     release tarball, and this file discarded it anyway because of the
     x/crypto replacement.
+  * Record that these changes cannot be offered upstream. Forgejo's
+    CONTRIBUTING.md does not accept work "partially or fully authored by
+    coding agents or similar software based on large language models", which
+    these are and which their Co-Authored-By trailers record. The fork is kept
+    for maintenance -- rebasing onto a release beats refreshing a diff -- and
+    not as a staging area for pull requests. Forgejo is GPLv3, so nothing
+    there restricts the fork itself.
   * Rename this repository to forgejo-debian, matching forgejo-runner-debian
     and every other packaging repository here, and leave the bare
     pillarsdotnet/forgejo name to the fork it now builds from.

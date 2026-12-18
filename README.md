@@ -26,11 +26,18 @@ tarball, and it used to be called `pillarsdotnet/forgejo` — the bare name now
 belongs to the fork, and the packaging took the `-debian` suffix that
 `forgejo-runner-debian` and every other packaging repository here already
 uses. The changes are the same; where they are maintained is not. A patch
-file has no history, no ancestry with upstream, and nothing to open a pull
-request from, and refreshing one across a release meant hand-editing a diff
-through a pair of pristine and work directories. In the fork the same changes
-are ordinary commits, so taking a new release is a rebase, a conflict is a
-conflict in a real file, and offering one upstream is pushing a branch.
+file has no history and no ancestry with upstream, and refreshing one across a
+release meant hand-editing a diff through a pair of pristine and work
+directories. In the fork the same changes are ordinary commits, so taking a
+new release is a rebase and a conflict is a conflict in a real file.
+
+**These changes cannot be offered upstream.** `CONTRIBUTING.md` in `Forgejo`
+itself says the project "does not accept any works (code, documentation, ...)
+that are partially or fully authored by coding agents or similar software
+based on large language models", and these are — their `Co-Authored-By`
+trailers record it. So the fork exists for maintenance, not as a staging area
+for pull requests. Nothing about that restricts the fork itself: `Forgejo` is
+GPLv3, and modifying and running it is what that licence provides for.
 
 `debian/rules` fetches the fork at the immutable tag that
 `debian/upstream-fork` names and asserts its commit, replaces
