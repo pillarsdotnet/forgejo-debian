@@ -1,0 +1,35 @@
+# The source this package builds: this estate's fork of Forgejo.
+#
+# NOT A RELEASE TARBALL AND NOT A PATCH SET. Until 2026-12-17 this package
+# downloaded forgejo-src-$version.tar.gz and applied patches/forgejo/*.patch
+# to it. The changes are the same; where they are maintained is not. A patch
+# file has no history, no ancestry with upstream and nothing to open a pull
+# request from, and refreshing one across a release meant hand-editing a diff
+# through a pair of pristine and work directories. The fork carries the same
+# changes as ordinary commits, so a release bump is a rebase, a conflict is a
+# conflict in a real file, and submitting one upstream is pushing a branch.
+#
+# A TAG, NOT A BRANCH. A branch moves, so pinning one would make the built
+# source depend on when the build ran. The commit is asserted after the fetch
+# as well, so a tag that somehow moved fails the build rather than quietly
+# building something else - the same belt and braces as
+# debian/upstream-crypto-cl.
+#
+# THE FETCH NEEDS CREDENTIALS, because the fork is private while the forge is.
+# debian/rules carries none: it runs a plain git fetch, and
+# .forgejo/workflows/registry.yml configures a token for the host beforehand
+# as an http.<host>/.extraheader, the way Crosspoint and claude-code already
+# do it. As a header rather than in a URL, nothing has to be escaped and no
+# later command can leak it by printing a remote.
+#
+# "upstream" is the Forgejo release the fork branches from. It is what the
+# binary reports, through FORGEJO_VERSION in debian/rules, and it is not read
+# from the fork: the version a package claims should be declared by the
+# packaging rather than inferred from whatever was checked out.
+#
+# Bumping Forgejo is now: rebase the fork onto the new tag, push it, tag it,
+# and edit the three lines below plus debian/changelog.
+url https://forgejo.bobbalisa.org/pillarsdotnet/forgejo.git
+ref refs/tags/bobbalisa/v17.0.2-mldsa2
+commit 1954259c6a0051baa4507e28fd82f59aaac13010
+upstream 17.0.2

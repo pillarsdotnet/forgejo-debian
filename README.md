@@ -3,26 +3,47 @@ Copyright (c) 2026 Robert August Vincent II <pillarsdotnet@gmail.com>
 Co-author: Claude Code.
 -->
 
-# `Forgejo`, patched for a post-quantum SSH key and a quiet runner
+# `Forgejo`, forked for a post-quantum SSH key and a quiet runner
 
-This repository builds the `Forgejo` that `forgejo.bobbalisa.org` runs: the
-current upstream release, plus two patches. The first accepts the estate key
+This repository packages the `Forgejo` that `forgejo.bobbalisa.org` runs. The
+source is a fork, `pillarsdotnet/forgejo`, which carries three changes on
+top of an upstream release. The first accepts the estate key
 `id_pillarsdotnet`, which is an `ssh-mldsa44-ed25519` key — the hybrid
 ML-DSA-44 and Ed25519 composite algorithm that OpenSSH 10.6 generates; a
 release `Forgejo` rejects such a key and no `app.ini` setting admits it. The
 second holds a runner's task request open until there is a job for it,
-instead of answering "nothing to do" at once. The result is a Debian package
-in the
+instead of answering "nothing to do" at once. The third gives one runner
+first refusal on a job, so that `homelab` takes the work it has capacity for
+and the smaller machines take the overflow. The result is a Debian package in
+the
 [package registry](https://forgejo.bobbalisa.org/pillarsdotnet/-/packages),
 built by `.forgejo/workflows/registry.yml` on every push that changes
 `debian/changelog`.
 
-`debian/rules` downloads the source release that `debian/upstream-tarball`
-names and checks its `sha256`, applies the patches in `patches/forgejo`,
-replaces the vendored `golang.org/x/crypto` with the `Gerrit` change that
-`debian/upstream-crypto-cl` pins, builds with a `GOTOOLCHAIN` pinned to Go
-1.27, proves the result accepts such a key, and installs it as
-`/usr/bin/forgejo`.
+**A fork rather than a patch set, since 2026-12-17.** This repository used to
+carry `patches/forgejo/*.patch` and apply them to a downloaded release
+tarball, and it used to be called `pillarsdotnet/forgejo` — the bare name now
+belongs to the fork, and the packaging took the `-debian` suffix that
+`forgejo-runner-debian` and every other packaging repository here already
+uses. The changes are the same; where they are maintained is not. A patch
+file has no history, no ancestry with upstream, and nothing to open a pull
+request from, and refreshing one across a release meant hand-editing a diff
+through a pair of pristine and work directories. In the fork the same changes
+are ordinary commits, so taking a new release is a rebase, a conflict is a
+conflict in a real file, and offering one upstream is pushing a branch.
+
+`debian/rules` fetches the fork at the immutable tag that
+`debian/upstream-fork` names and asserts its commit, replaces
+`golang.org/x/crypto` with the `Gerrit` change that
+`debian/upstream-crypto-cl` pins, builds the frontend, builds the backend
+with the Go 1.27 from this estate's registry, proves the result accepts such
+a key, and installs it as `/usr/bin/forgejo`.
+
+The frontend build is the one cost of the move: a release tarball ships
+`public/assets` already built and a git tree does not, so this build-depends
+on `nodejs` and `npm` and runs `make frontend`. It was measured before it was
+accepted — at `v17.0.2` the frontend build produces all 636 asset files
+byte-identical to the ones upstream's tarball shipped.
 
 **Installing the package does not deploy it.** `roles/forgejo` in
 `bobbalisa_public` installs it and asserts the installed binary
@@ -32,9 +53,10 @@ not an oversight: the host that builds this package is the host that serves
 the forge, so a job here can publish the next version and must not deploy
 it. Operating notes are in `.forgejo/OPERATING.md`, which is not mirrored.
 
-## What the key patch is, and why configuration cannot replace it
+## What the key change is, and why configuration cannot replace it
 
-Two lines, in `patches/forgejo/0001`:
+Two lines, in the fork's `fix(asymkey): accept ssh-mldsa44-ed25519 public
+keys`:
 
 - `models/asymkey/ssh_key_parse.go` gets a `case ssh.KeyAlgoMLDSA44Ed25519`
   returning `"mldsa44-ed25519", 256`.
@@ -55,7 +77,7 @@ ML-DSA types from `draft-sfluhrer-ssh-mldsa`, which that switch rejects as
 well; no key here uses them, OpenSSH does not implement them, and they are
 left alone on purpose.
 
-## What the long-poll patch is, and what it costs
+## What the long-poll change is, and what it costs
 
 Nothing in `Forgejo` pushes a job to a runner: every job starts because a
 runner asked for one. So the runner's `fetch_interval` is both the latency of
@@ -63,7 +85,8 @@ starting a job and the whole cost of an idle runner — 8640 requests a day at
 the 10s interval this estate sets, every one of them answered with a 200
 saying there is no work.
 
-`patches/forgejo/0002` holds the request instead. With `[actions]`
+The fork's `feat(actions): hold FetchTask open until a job is available`
+holds the request instead. With `[actions]`
 `FETCH_TASK_WAIT_TIMEOUT` set, `FetchTask` subscribes to the tasks-version
 scopes the runner polls on and waits, rather than answering at once. The
 signal already existed: `IncreaseTaskVersion` is called wherever a job
@@ -169,21 +192,27 @@ again on 2026-12-02 against `patchset` 3: `./ssh/`, `./ssh/agent/` and
 `./ssh/test/` all pass, `TestClientAuthDisconnect` passes 3/3 against both
 OpenSSH 10.5p1 and 10.6p2, and the eight new composite tests pass.
 
-## The build refuses to ship a binary that lost the patch
+## The build refuses to ship a binary that lost the change
 
-A `Forgejo` built without the patch starts, serves the web interface and the
-registry, answers git over HTTPS and looks healthy. The only symptom is that
-the post-quantum key stops working, which nothing notices until somebody
+A `Forgejo` built without the key change starts, serves the web interface and
+the registry, answers git over HTTPS and looks healthy. The only symptom is
+that the post-quantum key stops working, which nothing notices until somebody
 tries to use it. That is the failure mode this repository exists to make
-impossible, so `debian/rules` asserts four things and fails the build on any
+impossible, so `debian/rules` asserts five things and fails the build on any
 of them:
 
-| assertion                                   | what it catches                                 |
-| ------------------------------------------- | ----------------------------------------------- |
-| `sha256` of the source tarball              | a substituted or truncated download             |
-| `git rev-parse HEAD` of the CL checkout     | a `Gerrit` ref that is not what it was          |
-| the binary reports `FORGEJO_VERSION`        | a stale binary left from an earlier build       |
-| `debian/mldsa-check` parses a generated key | the patch, the substitution, or Go 1.27 missing |
+| assertion                                   | what it catches                                  |
+| ------------------------------------------- | ------------------------------------------------ |
+| `git rev-parse HEAD` of the fork checkout   | a fork tag that is not what it was               |
+| `git rev-parse HEAD` of the CL checkout     | a `Gerrit` ref that is not what it was           |
+| `public/assets/css/index.css` is non-empty  | a frontend build that produced nothing           |
+| the binary reports `FORGEJO_VERSION`        | a stale binary left from an earlier build        |
+| `debian/mldsa-check` parses a generated key | the change, the substitution, or Go 1.27 missing |
+
+Nothing here asserts that the long-poll and preference changes survived. They
+cannot fail the way the key change does — a forge that lost them still runs
+every job, just later or on the wrong host — and that quietness is exactly
+why it is worth a check; see `docs/TODO.md` in `bobbalisa_public`.
 
 `debian/mldsa-check/main.go` is the one that matters. It generates an
 `ssh-mldsa44-ed25519` key, feeds it to `Forgejo`'s own
@@ -194,22 +223,23 @@ algorithm and not anybody's particular key.
 
 Go 1.27 is a hard requirement, not a preference: `x/crypto`'s ML-DSA code
 sits behind a `go1.27` build constraint, and under an older toolchain the
-composite algorithm compiles to an _unsupported_ stub. Of the three target
-series only `stonking` packages a Go 1.27, so `debian/rules` pins the
-toolchain through `GOTOOLCHAIN` and lets the series' own `go` download and
-verify it.
+composite algorithm compiles to an _unsupported_ stub. Neither target series
+packages one, so `debian/control` build-depends on `golang-1.27` from this
+estate's own registry and `debian/rules` sets `GOTOOLCHAIN=local` so the
+build uses that and downloads nothing.
 
-## One package for three series
+## One package for both series
 
-One `amd64` package installs on `noble`, `resolute` and `stonking` alike and
-the same file goes to all three distributions in the registry, because the
-build happens on `noble` and glibc is backward compatible. `dh_shlibdeps`
-works out the floor and writes it into the package's dependencies — measured
-at `libc6 (>= 2.34)`, which every target series clears with room to spare —
-so apt enforces the claim rather than this paragraph. Built on `stonking`
-instead, the same source would produce a package that will not run on
-`noble`. `.forgejo/registry-upload` therefore carries no series matrix and no
-series suffix on the version.
+One `amd64` package installs on `resolute` and `stonking` alike and the same
+file goes to both distributions in the registry, because the build happens on
+`resolute`, the older of them, and glibc is backward compatible.
+`dh_shlibdeps` works out the floor and writes it into the package's
+dependencies — still measured at `libc6 (>= 2.34)` after `noble` was dropped
+on 2026-12-17 and the build base moved to `resolute`, which both target
+series clear with room to spare — so apt enforces the claim rather than this
+paragraph. Built on `stonking` instead, the same source would produce a
+package that will not run on `resolute`. `.forgejo/registry-upload`
+therefore carries no series matrix and no series suffix on the version.
 
 Upstream's `static-executable` target would make the series question moot
 and is still not used. The static link alone needs 1.5 GB resident, against
@@ -260,23 +290,39 @@ which is what adding the long-poll patch did.
 
 ## Taking a new upstream release
 
-Three files, then a build:
+A rebase in the fork, then three lines here.
+
+In the fork:
 
 ```sh
 v=17.0.3   # the new upstream release
-curl -fsS "https://codeberg.org/forgejo/forgejo/releases/download/v$v/forgejo-src-$v.tar.gz.sha256"
-# put the version and that sha256 in debian/upstream-tarball
+git fetch upstream --tags
+git rebase --onto "v$v" "v17.0.2" main
+git tag -a "bobbalisa/v$v-mldsa2" -m "The source forgejo 1:$v+mldsa2-N builds."
+git push origin main --force-with-lease
+git push origin "bobbalisa/v$v-mldsa2"
+```
+
+Then in this repository, put the new tag and the commit it names in
+`debian/upstream-fork`, set `upstream` to the new release, and build:
+
+```sh
 dch -v "1:$v+mldsa2-1" -D UNRELEASED "Build the upstream $v release."
 dpkg-buildpackage -b -us -uc
 ```
 
-The key patch is two hunks in two files and will usually apply untouched;
-the long-poll patch is larger and touches `FetchTask`, which upstream does
-change. When either does not apply, `patch` says so and the build stops. Check `GITEA_COMPATIBILITY`
-in the release's own `Makefile` against the one in `debian/rules` — it is
-part of the version string the binary reports. Scan afterwards, because a new
-upstream release or a new toolchain can add an advisory as easily as clear
-one:
+The key change is two hunks in two files and will usually rebase untouched;
+the long-poll change is larger and touches `FetchTask`, which upstream does
+change. A conflict now arrives as a rebase conflict in the real file, with
+upstream's version and the fork's both in hand, rather than as a rejected
+hunk in a diff. Run the fork's own tests for what was touched before tagging
+— `go test ./routers/api/actions/runner/ ./models/actions/` — since the
+package itself runs none; see `override_dh_auto_test` in `debian/rules`.
+
+Check `GITEA_COMPATIBILITY` in the release's own `Makefile` against the one
+in `debian/rules` — it is part of the version string the binary reports. Scan
+afterwards, because a new upstream release or a new toolchain can add an
+advisory as easily as clear one:
 
 ```sh
 trivy rootfs --scanners vuln debian/forgejo/usr/bin

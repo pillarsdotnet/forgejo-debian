@@ -1,9 +1,10 @@
 #! /usr/bin/make -f
-# Build Forgejo from the upstream source release with one patch, so that it
-# accepts an ssh-mldsa44-ed25519 public key.
+# Build Forgejo from this estate's fork of it, which carries the changes this
+# instance needs: an ssh-mldsa44-ed25519 public key is accepted, FetchTask is
+# held open until a job exists, and one runner is given first refusal.
 #
 # Four things are pinned here, and all four are the point of the file:
-#   * the upstream source release and its checksum (debian/upstream-tarball);
+#   * the fork, by immutable tag and by commit (debian/upstream-fork);
 #   * the golang.org/x/crypto change that implements the composite algorithm,
 #     by immutable Gerrit ref and by commit (debian/upstream-crypto-cl);
 #   * the Go toolchain, through the versioned golang-1.27 in debian/control,
@@ -12,9 +13,17 @@
 #     packages a 1.27, so this is not a nicety;
 #   * the version string the binary reports.
 #
-# The release tarball is used rather than a git clone of the tag because it
-# carries the built frontend assets, so no node toolchain is needed, and the
-# vendored Go modules, so the module set is upstream's own.
+# A FORK RATHER THAN A RELEASE TARBALL PLUS PATCHES, since 2026-12-17. See
+# debian/upstream-fork for why. The cost of the move is the frontend: the
+# release tarball shipped public/assets already built, and a git tree does
+# not, so this now runs "make frontend" and build-depends on nodejs and npm.
+# That cost was measured before it was accepted - the frontend build at
+# v17.0.2 produces all 636 asset files BYTE-IDENTICAL to the ones upstream's
+# tarball shipped, so nothing is given up by building them here.
+#
+# The tarball also carried vendored Go modules. That was never load-bearing:
+# this file deleted vendor/ and resolved from GOPROXY anyway, because of the
+# x/crypto replacement below, so a git tree without vendor/ changes nothing.
 include /usr/share/dpkg/pkg-info.mk
 
 # 17.0.2+mldsa1 -- the upstream release, plus this packaging's own revision
@@ -22,13 +31,13 @@ include /usr/share/dpkg/pkg-info.mk
 V = $(DEB_VERSION_UPSTREAM)
 
 PIN = sed -n 's/^$(1) //p' debian/$(2) | tr -d '[:space:]'
-UPSTREAM = $(shell $(call PIN,version,upstream-tarball))
-UPSTREAM_SHA256 = $(shell $(call PIN,sha256,upstream-tarball))
+UPSTREAM = $(shell $(call PIN,upstream,upstream-fork))
+FORK_GIT = $(shell $(call PIN,url,upstream-fork))
+FORK_REF = $(shell $(call PIN,ref,upstream-fork))
+FORK_COMMIT = $(shell $(call PIN,commit,upstream-fork))
 CL_REF = $(shell $(call PIN,ref,upstream-crypto-cl))
 CL_COMMIT = $(shell $(call PIN,commit,upstream-crypto-cl))
 
-TARBALL = forgejo-src-$(UPSTREAM).tar.gz
-TARBALL_URL = https://codeberg.org/forgejo/forgejo/releases/download/v$(UPSTREAM)/$(TARBALL)
 CRYPTO_GIT = https://go.googlesource.com/crypto
 
 SRC = $(CURDIR)/build-src
@@ -148,16 +157,26 @@ export LDFLAGS =
 override_dh_auto_build:
 	$(RM) -r $(SRC) $(CRYPTO)
 # ---------------------------------------------------------------- the source
-	curl -fsSL -o debian/$(TARBALL) $(TARBALL_URL)
-	echo "$(UPSTREAM_SHA256)  debian/$(TARBALL)" | sha256sum -c -
+# A shallow fetch of the fork's tag, and then the commit is asserted: a tag
+# that moved under us fails the build rather than quietly building something
+# else. The same shape as the x/crypto fetch below, for the same reason.
+#
+# NO CREDENTIALS HERE. The fork is private while the forge is, and the token
+# is configured for the host by .forgejo/workflows/registry.yml before this
+# runs - see http.<host>/.extraheader there - so nothing in this file, and
+# nothing on any command line it runs, carries one.
 	mkdir -p $(SRC)
-	tar -xzf debian/$(TARBALL) -C $(SRC) --strip-components=1 \
-	  forgejo-src-$(UPSTREAM)
-	$(RM) debian/$(TARBALL)
-	cd $(SRC) && for p in $$(grep -v '^#' $(CURDIR)/patches/forgejo/series); do \
-	  echo "applying $$p"; \
-	  patch -p1 --no-backup-if-mismatch -i $(CURDIR)/patches/forgejo/$$p; \
-	done
+	cd $(SRC) && git init -q . && git remote add origin $(FORK_GIT) \
+	  && git fetch -q --depth 1 origin $(FORK_REF) && git checkout -q FETCH_HEAD
+	cd $(SRC) && test "$$(git rev-parse HEAD)" = "$(FORK_COMMIT)" \
+	  || { echo "$(FORK_REF) is not $(FORK_COMMIT); see debian/upstream-fork" >&2; exit 1; }
+# The "upstream" pin is NOT verified against the fork here, deliberately. A
+# depth-1 fetch carries no history, so there is no v$(UPSTREAM) to compare
+# against, and deepening the fetch until there is one means guessing how many
+# commits the fork carries - a number that changes with every change to it.
+# The commit assertion above already pins the source exactly; "upstream" only
+# says what to call it, and debian/changelog is the other half of that claim.
+	cd $(SRC) && $(RM) -r .git
 # ------------------------------------------------------------ the x/crypto CL
 # A shallow fetch of the patchset ref, which is immutable, and then the
 # commit is asserted: a ref that changed under us fails the build rather
@@ -184,8 +203,10 @@ override_dh_auto_build:
 # writing all four bindata files, which reads like a bindata problem and is
 # not one. Measured: tidy takes 3.6 s at 55 MB peak RSS here. Its reputation
 # for being expensive is about the downloads it triggers, not about tidy.
-	cd $(SRC) && $(RM) -r vendor \
-	  && go mod edit -replace golang.org/x/crypto=$(CRYPTO) \
+# No vendor/ to remove any more: upstream does not commit one, and the tree
+# this now checks out is upstream's git rather than a release tarball, which
+# was where the vendored copy came from.
+	cd $(SRC) && go mod edit -replace golang.org/x/crypto=$(CRYPTO) \
 	  && go get $(GO_MODULE_PINS) \
 	  && go mod tidy
 # ----------------------------------------------------------------- the build
@@ -211,6 +232,20 @@ override_dh_auto_build:
 # with the work tree on a tmpfs, where a Go module cache is unreclaimable
 # shmem that can only be swapped rather than ordinary reclaimable page cache.
 # Build on real disk before concluding anything about memory here.
+# THE FRONTEND IS BUILT HERE, and it has to run before the backend: TAGS
+# carries bindata, so generate-backend embeds public/ into the binary, and a
+# backend built first embeds an empty public/assets and serves a forge with
+# no stylesheet. The release tarball used to ship these already built; a git
+# tree does not.
+#
+# "npm install --no-save" reaches registry.npmjs.org, which is the one
+# network dependency this build gained. Measured at v17.0.2: the install and
+# the webpack run together take about four minutes and produce 636 files in
+# public/assets, every one of them byte-identical to the file of the same
+# name in upstream's release tarball - checked before this replaced it.
+	cd $(SRC) && $(MAKE) frontend
+	cd $(SRC) && test -s public/assets/css/index.css \
+	  || { echo "make frontend produced no assets; the binary would ship none" >&2; exit 1; }
 	cd $(SRC) && $(MAKE) backend
 	cd $(SRC) && ./gitea --version
 	cd $(SRC) && ./gitea --version | grep -qF '$(FORGEJO_VERSION)' \
@@ -245,7 +280,7 @@ override_dh_auto_install:
 	install -D -m 0755 forgejo debian/forgejo/usr/bin/forgejo
 
 override_dh_auto_clean:
-	$(RM) forgejo debian/forgejo.1 debian/$(TARBALL)
+	$(RM) forgejo debian/forgejo.1
 	chmod -R u+w debian/.gocache debian/.gobuild 2>/dev/null || true
 	$(RM) -r $(SRC) $(CRYPTO) debian/.gocache debian/.gobuild
 
