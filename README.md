@@ -291,9 +291,12 @@ newer than this one, apt takes it as an ordinary upgrade, the patch goes
 away, and the symptom is the silent one above. An epoch means no `forgejo`
 package without an epoch, from anywhere, can present itself as an upgrade.
 
-The `+mldsa2` is this packaging's own revision of the patch set against an
-unchanged upstream. Bump it when the patch set changes but `Forgejo` has not,
-which is what adding the long-poll patch did.
+The `+mldsaN` -- `+mldsa3` today -- is this packaging's own revision of the
+fork's changes against an unchanged upstream. Bump it when those change but
+`Forgejo` has not, which is what adding the long-poll change did, and what
+moving runner preference onto the runner did. The revision after the hyphen
+is for changes to the packaging alone. One entry has broken that rule:
+`mldsa2-3` bumped only its revision for a source change.
 
 ## Taking a new upstream release
 
@@ -303,18 +306,20 @@ In the fork:
 
 ```sh
 v=17.0.3   # the new upstream release
+n=3        # the +mldsaN in debian/changelog; carry it across unchanged
 git fetch upstream --tags
 git rebase --onto "v$v" "v17.0.2" main
-git tag -a "bobbalisa/v$v-mldsa2" -m "The source forgejo 1:$v+mldsa2-N builds."
+git tag -a "bobbalisa/v$v-mldsa$n" -m "The source forgejo 1:$v+mldsa$n-1 builds."
 git push origin main --force-with-lease
-git push origin "bobbalisa/v$v-mldsa2"
+git push origin "bobbalisa/v$v-mldsa$n"
+git push github main --force-with-lease && git push github "bobbalisa/v$v-mldsa$n"
 ```
 
 Then in this repository, put the new tag and the commit it names in
 `debian/upstream-fork`, set `upstream` to the new release, and build:
 
 ```sh
-dch -v "1:$v+mldsa2-1" -D UNRELEASED "Build the upstream $v release."
+dch -v "1:$v+mldsa$n-1" -D UNRELEASED "Build the upstream $v release."
 dpkg-buildpackage -b -us -uc
 ```
 
@@ -322,9 +327,19 @@ The key change is two hunks in two files and will usually rebase untouched;
 the long-poll change is larger and touches `FetchTask`, which upstream does
 change. A conflict now arrives as a rebase conflict in the real file, with
 upstream's version and the fork's both in hand, rather than as a rejected
-hunk in a diff. Run the fork's own tests for what was touched before tagging
-— `go test ./routers/api/actions/runner/ ./models/actions/` — since the
-package itself runs none; see `override_dh_auto_test` in `debian/rules`.
+hunk in a diff. Run the fork's own tests for what was touched before tagging — since the
+package itself runs none; see `override_dh_auto_test` in `debian/rules`:
+
+```sh
+go test -tags 'sqlite sqlite_unlock_notify' \
+  ./routers/api/actions/runner/ ./models/actions/
+PROJECT_ROOT="$PWD" PROJECT_CONF=tests/sqlite.ini \
+  go test -tags 'sqlite sqlite_unlock_notify' ./tests/integration/ -run TestRunner
+```
+
+The `sqlite` build tags are not optional: without them the suite dies with
+`sql: unknown driver`. `tests/sqlite.ini` is generated rather than tracked;
+`make generate-ini-sqlite` writes it.
 
 Check `GITEA_COMPATIBILITY` in the release's own `Makefile` against the one
 in `debian/rules` — it is part of the version string the binary reports. Scan

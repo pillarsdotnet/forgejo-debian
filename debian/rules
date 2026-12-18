@@ -250,6 +250,17 @@ override_dh_auto_build:
 	cd $(SRC) && ./gitea --version
 	cd $(SRC) && ./gitea --version | grep -qF '$(FORGEJO_VERSION)' \
 	  || { echo "the binary does not report $(FORGEJO_VERSION)" >&2; exit 1; }
+# AND THAT IT STILL CARRIES THE DISPATCH CHANGES, which the version string
+# cannot say: FORGEJO_VERSION is built from debian/upstream-fork's "upstream"
+# line, so it reports the Forgejo release the fork branches from and would
+# read the same against a fork that had lost every commit on top of it. A
+# build that fetched the wrong commit, or a rebase that dropped the long-poll
+# and preference commits, installs, starts, serves everything and passes
+# every other check here; the only symptom is a job landing on the wrong
+# host, weeks later. The key reaches the executable as a Go struct tag, so
+# one grep over the binary settles it.
+	cd $(SRC) && grep -qa FETCH_TASK_PREFERENCE_DELAY ./gitea \
+	  || { echo "the binary carries no FETCH_TASK_PREFERENCE_DELAY; the fork's dispatch commits are not in this build" >&2; exit 1; }
 # Nothing but the C library and its usual companions. A build that picked up
 # a dependency on something the series happens to have installed would still
 # run here and fail on a host that lacks it.

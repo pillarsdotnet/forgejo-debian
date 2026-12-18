@@ -1,3 +1,40 @@
+forgejo (1:17.0.2+mldsa3-1) UNRELEASED; urgency=medium
+
+  * Build the fork's runner-order commit, tagged bobbalisa/v17.0.2-mldsa3.
+    Runner preference is now an integer on each runner, edited at Settings ->
+    Actions -> Runners and shown as the first column of the list, instead of
+    a label named in app.ini. The lowest number is offered a job first,
+    runners sharing a number are offered it together, and each group behind
+    waits one FETCH_TASK_PREFERENCE_DELAY before it tries to claim.
+  * Drop FETCH_TASK_PREFERRED_LABEL, which this replaces. A preferred label
+    was the one-bit version of the same decision, and "the preferred runner"
+    is now the group at 0; two mechanisms for one decision would have been
+    worse than either. An app.ini that still sets the key is not an error,
+    but it does nothing -- roles/forgejo in bobbalisa_public clears it, and
+    only once it has grepped the installed binary and found the key gone, so
+    the order the package and the converge land in does not matter.
+  * The upstream version component moves rather than the revision, because
+    the patch set changed and Forgejo did not. That is the rule README.md
+    states for +mldsaN; the mldsa2-3 entry below bumped only its revision for
+    the same kind of change, which was the inconsistency.
+  * First schema change this packaging has carried. The fork adds one
+    migration, v17z_add-action-runner-sort-order, which adds action_runner's
+    sort_order column with a default of 0 -- every existing runner lands on
+    the same rung, so dispatch behaves exactly as it did until an order is
+    set. It is one-way: forgejo_migrations.Migrate refuses to start against a
+    database holding a migration the binary does not register, so an instance
+    this package has migrated will not run a stock Forgejo until the row is
+    deleted from forgejo_migration. The migration file names the statement.
+  * debian/rules now asserts that the built binary carries
+    FETCH_TASK_PREFERENCE_DELAY, beside the FORGEJO_VERSION and mldsa-check
+    assertions it already makes. A build that fetched the wrong commit, or a
+    rebase that lost the dispatch commits, produces a package that installs,
+    starts, serves everything and passes every other check in this file; the
+    only symptom is jobs landing on the wrong host. The key reaches the
+    binary as a Go struct tag, so one grep finds it.
+
+ -- Robert August Vincent II (Bob) <pillarsdotnet@gmail.com>  Fri, 18 Dec 2026 06:10:00 -0500
+
 forgejo (1:17.0.2+mldsa2-4) UNRELEASED; urgency=medium
 
   * Build from this estate's fork of Forgejo instead of a release tarball
