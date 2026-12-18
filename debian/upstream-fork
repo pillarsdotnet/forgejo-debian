@@ -3,11 +3,20 @@
 # NOT A RELEASE TARBALL AND NOT A PATCH SET. Until 2026-12-17 this package
 # downloaded forgejo-src-$version.tar.gz and applied patches/forgejo/*.patch
 # to it. The changes are the same; where they are maintained is not. A patch
-# file has no history, no ancestry with upstream and nothing to open a pull
-# request from, and refreshing one across a release meant hand-editing a diff
-# through a pair of pristine and work directories. The fork carries the same
-# changes as ordinary commits, so a release bump is a rebase, a conflict is a
-# conflict in a real file, and submitting one upstream is pushing a branch.
+# file has no history and no ancestry with upstream, and refreshing one across
+# a release meant hand-editing a diff through a pair of pristine and work
+# directories. The fork carries the same changes as ordinary commits, so a
+# release bump is a rebase and a conflict is a conflict in a real file.
+#
+# UPSTREAMING IS NOT AVAILABLE, and the fork is not kept in that hope.
+# Forgejo's own CONTRIBUTING.md states that the project "does not accept any
+# works (code, documentation, ...) that are partially or fully authored by
+# coding agents or similar software based on large language models". These
+# changes are, and their Co-Authored-By trailers record it. The fork earns its
+# keep on maintenance alone - rebasing onto a release rather than refreshing a
+# diff - which is why it stays whatever upstream's policy is. Nothing about
+# that restricts the fork itself: Forgejo is GPLv3, and modifying and running
+# it is what that licence provides for.
 #
 # A TAG, NOT A BRANCH. A branch moves, so pinning one would make the built
 # source depend on when the build ran. The commit is asserted after the fetch
