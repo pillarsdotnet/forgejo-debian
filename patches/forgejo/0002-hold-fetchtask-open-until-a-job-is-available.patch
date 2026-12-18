@@ -69,15 +69,56 @@ Description: Hold FetchTask open until a job is available
  "-buildmode=exe -ldflags '-extldflags=-no-pie'": ThreadSanitizer's amd64
  layout expects the executable at low fixed addresses and fails to map its
  shadow otherwise, which is a property of the toolchain and not of this patch.
+ .
+ PREFERRING ONE RUNNER OVER ANOTHER is the second half of this patch, and it
+ is here rather than in its own because the hold above is what creates the
+ problem it solves. Forgejo has no notion of runner priority: runs-on is an
+ AND-match on labels, which decides whether a runner MAY take a job and never
+ which of several eligible runners SHOULD, and assignment is an optimistic
+ claim. Before the hold, the runners' own fetch_interval settings were an
+ accidental lever - a runner asking every 2s beat one asking every 30s most
+ of the time. The hold removes that lever by design: every idle runner is now
+ woken by the same notification and the claim goes to whichever queries
+ first, which on an estate with one fast machine and two slow ones is a coin
+ toss.
+ .
+ FETCH_TASK_PREFERRED_LABEL names a label, and a runner that does not carry
+ it waits FETCH_TASK_PREFERENCE_DELAY before each attempt to claim. That is
+ the whole mechanism. It needs no capacity bookkeeping, because CAPACITY IS
+ ALREADY ENFORCED BY THE RUNNER: forgejo-runner calls FetchTask only when
+ capacity - inProgressTasks > 0, so a saturated runner holds no request and
+ is subscribed to nothing. A preferred runner with no free slot is therefore
+ not in the race at all, the delay elapses with nobody having claimed, and
+ the job overflows - which is the behaviour wanted, arrived at by leaving
+ something out rather than by adding a second mechanism.
+ .
+ The delay is taken out of FETCH_TASK_WAIT_TIMEOUT rather than added to it,
+ so a held request still answers within that timeout and the existing "the
+ wait must be shorter than the runner's fetch_timeout" contract is unchanged.
+ Both settings default to empty and zero, and each is inert without the
+ other, so a half-configured instance behaves exactly as an unconfigured one.
+ .
+ The cost is one-sided and bounded: a preferred runner waits nothing, and a
+ job that overflows starts one delay later than it otherwise would. The delay
+ wants to be long enough to cover the preferred runner's query - milliseconds
+ against a local database - and short enough to be noise beside a job that
+ runs for minutes.
+ .
+ Tests: the head-start decision is covered directly, including that either
+ setting alone is inert. Against the fixture database, an unpreferred runner
+ is shown to yield before it claims, a preferred one not to, the delay to be
+ capped by the wait rather than added to it, and a client that gives up
+ mid-yield to be answered with CodeCanceled. Each of those was confirmed to
+ fail against a deliberately broken implementation before being believed.
 Author: Robert August Vincent II <pillarsdotnet@gmail.com>
 Co-author: Claude Code.
 Forwarded: not-yet
-Last-Update: 2026-12-05
+Last-Update: 2026-12-17
 Applies-To: forgejo-src-17.0.2
 
 --- a/custom/conf/app.example.ini
 +++ b/custom/conf/app.example.ini
-@@ -2853,6 +2853,12 @@
+@@ -2853,6 +2853,23 @@
  ;LOG_COMPRESSION = zstd
  ;; Default artifact retention time in days. Artifacts could have their own retention periods by setting the `retention-days` option in `actions/upload-artifact` step.
  ;ARTIFACT_RETENTION_DAYS = 90
@@ -87,6 +128,17 @@ Applies-To: forgejo-src-17.0.2
 +;; It must also be shorter than the read timeout of any reverse proxy in front of Forgejo (nginx proxy_read_timeout defaults to 60s).
 +;; A held request costs a goroutine and a connection per idle runner, and saves one request per runner per fetch_interval.
 +;FETCH_TASK_WAIT_TIMEOUT = 0
++;; Label naming the runners that should get first refusal on a job, when more than one runner could take it.
++;; Empty, the default, prefers nobody: the job goes to whichever eligible runner asks first, which is a race.
++;; A runner that does not carry this label waits FETCH_TASK_PREFERENCE_DELAY before trying to claim, so a runner that does carry it claims first.
++;; This needs no change to any workflow: runs-on still decides which runners MAY take a job, and this only orders the ones that may.
++;; A preferred runner with no free capacity does not ask for work at all, so it is not in the race and the job overflows to the rest once the delay elapses.
++;FETCH_TASK_PREFERRED_LABEL =
++;; How long a runner without FETCH_TASK_PREFERRED_LABEL waits before trying to claim. Zero, the default, disables the preference.
++;; Long enough to cover a preferred runner's query (milliseconds against a local database), short enough to be noise next to the job itself.
++;; It is taken out of FETCH_TASK_WAIT_TIMEOUT rather than added to it, so a held request still answers within that timeout.
++;; The cost is one-sided: a preferred runner waits nothing, and a job that overflows starts one delay later than it otherwise would.
++;FETCH_TASK_PREFERENCE_DELAY = 0
  ;; Timeout to stop the task which have running status, but haven't been updated for a long time
  ;ZOMBIE_TASK_TIMEOUT = 10m
  ;; Timeout to stop the tasks which have running status and continuous updates, but don't end for a long time
@@ -421,15 +473,17 @@ Applies-To: forgejo-src-17.0.2
 +}
 --- a/modules/setting/actions.go
 +++ b/modules/setting/actions.go
-@@ -21,6 +21,7 @@
+@@ -21,6 +21,9 @@
  		ArtifactStorage              *Storage          // how the created artifacts should be stored
  		ArtifactRetentionDays        int64             `ini:"ARTIFACT_RETENTION_DAYS"`
  		DefaultActionsURL            defaultActionsURL `ini:"DEFAULT_ACTIONS_URL"`
 +		FetchTaskWaitTimeout         time.Duration     `ini:"FETCH_TASK_WAIT_TIMEOUT"`
++		FetchTaskPreferredLabel      string            `ini:"FETCH_TASK_PREFERRED_LABEL"`
++		FetchTaskPreferenceDelay     time.Duration     `ini:"FETCH_TASK_PREFERENCE_DELAY"`
  		ZombieTaskTimeout            time.Duration     `ini:"ZOMBIE_TASK_TIMEOUT"`
  		EndlessTaskTimeout           time.Duration     `ini:"ENDLESS_TASK_TIMEOUT"`
  		AbandonedJobTimeout          time.Duration     `ini:"ABANDONED_JOB_TIMEOUT"`
-@@ -31,7 +32,14 @@
+@@ -31,7 +34,20 @@
  
  		IDTokenKeyCfg *jwtx.KeyCfg
  	}{
@@ -441,16 +495,23 @@ Applies-To: forgejo-src-17.0.2
 +		// FETCH_TASK_WAIT_TIMEOUT in app.example.ini for what to weigh when
 +		// turning it on - above all, the runner's fetch_timeout and the read
 +		// timeout of any reverse proxy in front of Forgejo.
-+		FetchTaskWaitTimeout:         0,
++		FetchTaskWaitTimeout: 0,
++		// Empty and zero, so no runner is preferred over any other and
++		// FetchTask behaves exactly as it does without this. Both have to be
++		// set for the preference to exist at all; see
++		// FETCH_TASK_PREFERRED_LABEL in app.example.ini.
++		FetchTaskPreferredLabel:      "",
++		FetchTaskPreferenceDelay:     0,
  		DefaultActionsURL:            defaultActionsURLForgejo,
  		SkipWorkflowStrings:          []string{"[skip ci]", "[ci skip]", "[no ci]", "[skip actions]", "[actions skip]"},
  		LimitDispatchInputs:          100,
 --- a/routers/api/actions/runner/runner.go
 +++ b/routers/api/actions/runner/runner.go
-@@ -8,12 +8,15 @@
+@@ -8,12 +8,16 @@
  	"errors"
  	"fmt"
  	"net/http"
++	"slices"
 +	"time"
  
  	actions_model "forgejo.org/models/actions"
@@ -463,7 +524,7 @@ Applies-To: forgejo-src-17.0.2
  	"forgejo.org/modules/sync"
  	"forgejo.org/modules/util"
  	actions_service "forgejo.org/services/actions"
-@@ -135,13 +138,117 @@
+@@ -135,13 +139,212 @@
  }
  
  // FetchTask assigns a task to the runner
@@ -488,6 +549,11 @@ Applies-To: forgejo-src-17.0.2
 +// new transport. It therefore needs no protocol change and no new
 +// authentication path, and a runner too old to know about it is unaffected:
 +// it sends the same request, and receives the same answer a little later.
++//
++// With [actions].FETCH_TASK_PREFERRED_LABEL and FETCH_TASK_PREFERENCE_DELAY
++// set, a runner that does not carry the preferred label pauses for the delay
++// before each attempt to claim, which gives a runner that does carry it first
++// refusal. See fetchTaskHeadStart for why that is the whole mechanism.
  func (s *Service) FetchTask(
  	ctx context.Context,
  	req *connect.Request[runnerv1.FetchTaskRequest],
@@ -496,9 +562,9 @@ Applies-To: forgejo-src-17.0.2
 -
  	requestKey := getRequestKey(ctx)
 +
-+	// SUBSCRIBED BEFORE THE FIRST QUERY, so a job created between the query
-+	// and the subscription wakes this request instead of being missed for the
-+	// length of a whole wait.
++	// SUBSCRIBED BEFORE THE FIRST QUERY, and before the head start below, so
++	// a job created between the query and the subscription wakes this request
++	// instead of being missed for the length of a whole wait.
 +	var notified <-chan struct{}
 +	wait := setting.Actions.FetchTaskWaitTimeout
 +	if wait > 0 {
@@ -507,14 +573,24 @@ Applies-To: forgejo-src-17.0.2
 +		defer unsubscribe()
 +	}
 +
++	// THE DEADLINE IS TAKEN BEFORE THE HEAD START, not after the first query,
++	// so the head start comes out of the wait budget instead of being added
++	// to it. A held request therefore still answers within
++	// FETCH_TASK_WAIT_TIMEOUT whether this runner is preferred or not, which
++	// leaves the "wait must be shorter than the runner's fetch_timeout"
++	// contract exactly as it was.
++	deadline := time.Now().Add(wait)
++	shutdown := graceful.GetManager().IsShutdown()
++	headStart := fetchTaskHeadStart(runner)
++
++	if err := pauseFetchTask(ctx, headStart, wait, deadline, shutdown); err != nil {
++		return nil, err
++	}
++
 +	res, assigned, err := s.fetchTaskOnce(ctx, runner, requestKey, req.Msg)
 +	if err != nil || assigned || wait <= 0 {
 +		return res, err
 +	}
-+
-+	// Nothing to do, and this runner is willing to be kept waiting.
-+	deadline := time.Now().Add(wait)
-+	shutdown := graceful.GetManager().IsShutdown()
 +
 +	// A WOKEN REQUEST THAT FINDS NOTHING GOES BACK TO WAITING rather than
 +	// answering, because the version it waits on moves for every job in its
@@ -538,6 +614,14 @@ Applies-To: forgejo-src-17.0.2
 +		select {
 +		case <-notified:
 +			timer.Stop()
++
++			// THE SAME HEAD START AS THE FIRST QUERY, because this is the
++			// race the preference is actually about: one wake reaches every
++			// runner subscribed to the scope at the same moment, and the
++			// claim goes to whichever queries first.
++			if err := pauseFetchTask(ctx, headStart, wait, deadline, shutdown); err != nil {
++				return nil, err
++			}
 +
 +			next, assigned, err := s.fetchTaskOnce(ctx, runner, requestKey, req.Msg)
 +			if err != nil {
@@ -565,6 +649,78 @@ Applies-To: forgejo-src-17.0.2
 +	}
 +}
 +
++// fetchTaskHeadStart is how long this runner waits before it tries to claim,
++// so that a preferred runner gets first refusal.
++//
++// Forgejo has no notion of runner priority: runs-on is an AND-match on
++// labels, which decides whether a runner MAY take a job and never which of
++// several eligible runners SHOULD. Assignment is an optimistic claim -
++// UPDATE ... WHERE task_id = 0 - so with the wait above in place, every idle
++// runner is woken by the same notification and the job goes to whichever
++// queries first. That is a race, and on an estate with one fast machine and
++// two slow ones it is lost about as often as it is won.
++//
++// Delaying the slower runners is the whole mechanism, and it works because
++// CAPACITY IS ALREADY ENFORCED BY THE RUNNER, not here: forgejo-runner only
++// calls FetchTask when capacity - inProgressTasks > 0, so a saturated runner
++// holds no request, is subscribed to nothing, and cannot be woken. A
++// preferred runner with no free slot is therefore not in the race at all,
++// and the delay elapses with nobody having claimed, which is exactly the
++// overflow this is meant to allow. No capacity bookkeeping is needed on this
++// side, and none is done.
++//
++// The cost is bounded and one-sided: a preferred runner waits zero, and an
++// overflow job starts one delay later than it otherwise would. Set the delay
++// long enough to cover the preferred runner's query - milliseconds on a
++// local database - and short enough to be noise next to a job, which is the
++// range a second sits comfortably in.
++func fetchTaskHeadStart(runner *actions_model.ActionRunner) time.Duration {
++	label := setting.Actions.FetchTaskPreferredLabel
++	delay := setting.Actions.FetchTaskPreferenceDelay
++	if label == "" || delay <= 0 {
++		return 0
++	}
++	if slices.Contains(runner.AgentLabels, label) {
++		return 0
++	}
++	return delay
++}
++
++// pauseFetchTask yields for d before a claim is attempted, without letting
++// the pause outlive the hold it is part of.
++//
++// It reports an error only for a client that has given up, which is the one
++// case the caller must not answer. A shutdown ends the pause rather than
++// failing it, so the pending query still runs and a job in hand is still
++// handed over; the caller returns to the top of its loop and finds the
++// shutdown there.
++func pauseFetchTask(ctx context.Context, d, wait time.Duration, deadline time.Time, shutdown <-chan struct{}) error {
++	// Capped by what is left of the budget, so a delay longer than the wait
++	// cannot push a held request past the deadline the runner's fetch_timeout
++	// is set against. With the wait disabled there is no budget to spend and
++	// the delay stands on its own.
++	if wait > 0 {
++		if remaining := time.Until(deadline); d > remaining {
++			d = remaining
++		}
++	}
++	if d <= 0 {
++		return nil
++	}
++
++	timer := time.NewTimer(d)
++	defer timer.Stop()
++
++	select {
++	case <-timer.C:
++		return nil
++	case <-shutdown:
++		return nil
++	case <-ctx.Done():
++		return connect.NewError(connect.CodeCanceled, ctx.Err())
++	}
++}
++
 +// fetchTaskOnce is one pass of the original FetchTask: recover tasks for a
 +// request key, then pick up to the runner's capacity. It reports whether it
 +// assigned anything, so the caller can tell "nothing to do" apart from an
@@ -582,7 +738,7 @@ Applies-To: forgejo-src-17.0.2
  	if requestKey != nil {
  		// It's possible for Forgejo to receive multiple concurrent requests for a given request key if the client made
  		// a request (A), request (A) took longer than the client's HTTP timeout, request (A) continues to run on
-@@ -157,42 +264,42 @@
+@@ -157,42 +360,42 @@
  		if !locked {
  			// Another goroutine is currently processing some work for this request key.  Provide an error to the
  			// client.  This will allow the client to retry with the same request key at its typical fetch interval.
@@ -632,7 +788,7 @@ Applies-To: forgejo-src-17.0.2
  			taskCapacity-- // remove 1 for the task already fetched as `task`
  			for taskCapacity > 0 {
  				t, err := actions_service.PickTask(ctx, runner, requestKey, nil)
-@@ -216,7 +323,7 @@
+@@ -216,7 +419,7 @@
  		TasksVersion:    latestVersion,
  		AdditionalTasks: additionalTasks,
  	})
@@ -656,7 +812,7 @@ Applies-To: forgejo-src-17.0.2
  
  	runnerv1 "code.forgejo.org/forgejo/actions-proto/runner/v1"
  	"connectrpc.com/connect"
-@@ -83,3 +86,166 @@
+@@ -83,3 +86,287 @@
  		assert.LessOrEqual(t, len(summary.Content), actions_model.MaxStepSummarySizeBytes)
  	})
  }
@@ -821,5 +977,126 @@ Applies-To: forgejo-src-17.0.2
 +		// Nothing to assert against from here except that a leak would show
 +		// up as a growing wake cost; the registry's own test covers the
 +		// unsubscribe, and this exercises the defer on the real path.
++	})
++}
++
++func TestFetchTaskHeadStart(t *testing.T) {
++	runner := &actions_model.ActionRunner{AgentLabels: []string{"docker", "homelab"}}
++	other := &actions_model.ActionRunner{AgentLabels: []string{"docker", "acermagic"}}
++
++	// Each setting on its own is inert, so a half-configured instance behaves
++	// exactly as an unconfigured one rather than delaying every runner.
++	t.Run("a delay with no label prefers nobody", func(t *testing.T) {
++		defer test.MockVariableValue(&setting.Actions.FetchTaskPreferredLabel, "")()
++		defer test.MockVariableValue(&setting.Actions.FetchTaskPreferenceDelay, time.Second)()
++		assert.Zero(t, fetchTaskHeadStart(other))
++	})
++
++	t.Run("a label with no delay prefers nobody", func(t *testing.T) {
++		defer test.MockVariableValue(&setting.Actions.FetchTaskPreferredLabel, "homelab")()
++		defer test.MockVariableValue(&setting.Actions.FetchTaskPreferenceDelay, 0)()
++		assert.Zero(t, fetchTaskHeadStart(other))
++	})
++
++	t.Run("holds back only the runners without the label", func(t *testing.T) {
++		defer test.MockVariableValue(&setting.Actions.FetchTaskPreferredLabel, "homelab")()
++		defer test.MockVariableValue(&setting.Actions.FetchTaskPreferenceDelay, time.Second)()
++
++		assert.Zero(t, fetchTaskHeadStart(runner),
++			"the preferred runner must never be delayed")
++		assert.Equal(t, time.Second, fetchTaskHeadStart(other))
++	})
++}
++
++func TestFetchTaskPreference(t *testing.T) {
++	require.NoError(t, unittest.PrepareTestDatabase())
++
++	service := &Service{}
++	runner := unittest.AssertExistsAndLoadBean(t, &actions_model.ActionRunner{ID: 12345678})
++
++	fetch := func(ctx context.Context, knownVersion int64) (*connect.Response[runnerv1.FetchTaskResponse], error) {
++		return service.FetchTask(
++			context.WithValue(ctx, runnerCtxKey{}, runner),
++			connect.NewRequest(&runnerv1.FetchTaskRequest{TasksVersion: knownVersion}),
++		)
++	}
++
++	require.NoError(t, actions_model.IncreaseTaskVersion(t.Context(), 0, 0))
++	version, err := actions_model.GetTasksVersionByScope(t.Context(), 0, 0)
++	require.NoError(t, err)
++
++	t.Run("a runner without the label yields before it claims", func(t *testing.T) {
++		// The wait is off, so the whole of the elapsed time is the head
++		// start and nothing else can account for it.
++		defer test.MockVariableValue(&setting.Actions.FetchTaskWaitTimeout, 0)()
++		defer test.MockVariableValue(&setting.Actions.FetchTaskPreferredLabel, "homelab")()
++		defer test.MockVariableValue(&setting.Actions.FetchTaskPreferenceDelay, 300*time.Millisecond)()
++		defer test.MockVariableValue(&runner.AgentLabels, []string{"docker"})()
++
++		started := time.Now()
++		res, err := fetch(t.Context(), version)
++		require.NoError(t, err)
++		assert.Equal(t, version, res.Msg.TasksVersion)
++		assert.GreaterOrEqual(t, time.Since(started), 300*time.Millisecond,
++			"an unpreferred runner should have given the preferred one its head start")
++	})
++
++	t.Run("a runner with the label claims at once", func(t *testing.T) {
++		defer test.MockVariableValue(&setting.Actions.FetchTaskWaitTimeout, 0)()
++		defer test.MockVariableValue(&setting.Actions.FetchTaskPreferredLabel, "homelab")()
++		defer test.MockVariableValue(&setting.Actions.FetchTaskPreferenceDelay, 5*time.Second)()
++		defer test.MockVariableValue(&runner.AgentLabels, []string{"docker", "homelab"})()
++
++		started := time.Now()
++		_, err := fetch(t.Context(), version)
++		require.NoError(t, err)
++		assert.Less(t, time.Since(started), time.Second,
++			"the preferred runner must not pay the delay it imposes on the others")
++	})
++
++	t.Run("the head start comes out of the wait, never past it", func(t *testing.T) {
++		// A delay far longer than the wait. The request must still answer on
++		// the wait's own deadline, because that is what the runner's
++		// fetch_timeout is set against.
++		const wait = 400 * time.Millisecond
++		defer test.MockVariableValue(&setting.Actions.FetchTaskWaitTimeout, wait)()
++		defer test.MockVariableValue(&setting.Actions.FetchTaskPreferredLabel, "homelab")()
++		defer test.MockVariableValue(&setting.Actions.FetchTaskPreferenceDelay, 30*time.Second)()
++		defer test.MockVariableValue(&runner.AgentLabels, []string{"docker"})()
++
++		started := time.Now()
++		_, err := fetch(t.Context(), version)
++		require.NoError(t, err)
++		elapsed := time.Since(started)
++		assert.GreaterOrEqual(t, elapsed, wait)
++		assert.Less(t, elapsed, 10*time.Second,
++			"the delay must be capped by the wait budget, not added to it")
++	})
++
++	t.Run("gives up when the client does mid-yield", func(t *testing.T) {
++		defer test.MockVariableValue(&setting.Actions.FetchTaskWaitTimeout, 0)()
++		defer test.MockVariableValue(&setting.Actions.FetchTaskPreferredLabel, "homelab")()
++		defer test.MockVariableValue(&setting.Actions.FetchTaskPreferenceDelay, time.Minute)()
++		defer test.MockVariableValue(&runner.AgentLabels, []string{"docker"})()
++
++		ctx, cancel := context.WithCancel(t.Context())
++		errs := make(chan error, 1)
++		started := time.Now()
++		go func() {
++			_, err := fetch(ctx, version)
++			errs <- err
++		}()
++
++		time.Sleep(200 * time.Millisecond)
++		cancel()
++
++		select {
++		case err := <-errs:
++			require.Error(t, err)
++			assert.Equal(t, connect.CodeCanceled, connect.CodeOf(err))
++			assert.Less(t, time.Since(started), 30*time.Second)
++		case <-time.After(30 * time.Second):
++			require.FailNow(t, "a cancelled request was still yielding")
++		}
 +	})
 +}

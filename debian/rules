@@ -191,12 +191,14 @@ override_dh_auto_build:
 # ----------------------------------------------------------------- the build
 # An ordinary dynamic build, NOT upstream's static-executable target.
 #
-# One package still serves all three series, because glibc is backward
-# compatible and this builds on noble, the oldest of them. dh_shlibdeps works
-# out the floor and writes it into ${shlibs:Depends} -- measured at
-# libc6 (>= 2.34), which every target series clears with room to spare -- so
-# apt enforces the claim rather than this comment. Built on stonking instead,
-# the same source would produce a package that will not run on noble.
+# One package still serves both series, because glibc is backward compatible
+# and this builds on resolute, the older of them. dh_shlibdeps works out the
+# floor and writes it into ${shlibs:Depends} -- still measured at
+# libc6 (>= 2.34) after noble was dropped on 2026-12-17 and the build base
+# moved from noble to resolute, which both target series clear with room to
+# spare -- so apt enforces the claim rather than this comment. Built on
+# stonking instead, the same source would produce a package that will not
+# run on resolute.
 #
 # Static would make the series question moot and is still not worth it here.
 # The static link alone needs 1.5 GB resident, measured, on a four-core host

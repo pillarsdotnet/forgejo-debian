@@ -1,3 +1,28 @@
+forgejo (1:17.0.2+mldsa2-3) UNRELEASED; urgency=medium
+
+  * Extend patches/forgejo/0002 so one runner can be given first refusal on a
+    job. Forgejo has no notion of runner priority -- runs-on is an AND-match
+    on labels, which says whether a runner MAY take a job and never which of
+    several eligible runners SHOULD -- and the long-poll hold in that same
+    patch removed the one accidental lever there was, because every idle
+    runner is now woken by the same notification and the claim goes to
+    whichever queries first.
+  * Add FETCH_TASK_PREFERRED_LABEL and FETCH_TASK_PREFERENCE_DELAY. A runner
+    that does not carry the label waits for the delay before trying to claim.
+    No capacity bookkeeping is needed, because forgejo-runner calls FetchTask
+    only when it has a free slot: a saturated preferred runner holds no
+    request and is not in the race, so the job overflows on its own once the
+    delay elapses. The delay is taken out of FETCH_TASK_WAIT_TIMEOUT rather
+    than added to it, leaving the "shorter than the runner's fetch_timeout"
+    contract unchanged. Both default off, and each is inert without the
+    other.
+  * Correct debian/rules, which still said the package builds on noble and
+    serves three series. It has built on resolute for both since noble was
+    dropped earlier today; dh_shlibdeps still measures the same
+    libc6 (>= 2.34) floor, confirmed against the published mldsa2-2~ppa1.
+
+ -- Robert August Vincent II (Bob) <pillarsdotnet@gmail.com>  Thu, 17 Dec 2026 19:20:52 -0500
+
 forgejo (1:17.0.2+mldsa2-2) UNRELEASED; urgency=medium
 
   * Take the Go toolchain from this estate's own registry instead of letting
