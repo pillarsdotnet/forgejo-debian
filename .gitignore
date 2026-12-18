@@ -12,4 +12,3 @@
 /debian/*.substvars
 /debian/*.debhelper
 /debian/debhelper-build-stamp
-/debian/forgejo-src-*.tar.gz

@@ -23,7 +23,18 @@ Build-Depends:
  golang-1.27,
  help2man,
  libc6-dev,
- patch,
+# THE FRONTEND TOOLCHAIN, needed since 2026-12-17 because this builds from a
+# git tree rather than a release tarball and a git tree carries no built
+# public/assets. Resolute has nodejs 22.22.1 against upstream's "node >= 20",
+# and npm 9.2.0 against a lockfileVersion 3 lockfile, so the archive's own
+# packages are enough and no external node repository is involved.
+#
+# DECLARED HERE RATHER THAN BAKED INTO THE CI IMAGE on purpose. One package
+# needs node; adding it to forgejo_runner_ci_image_packages would change the
+# image spec hash and rebuild the image on all three runner hosts for every
+# other repository's benefit of nothing.
+ nodejs (>= 20),
+ npm,
 Standards-Version: 4.7.0
 Rules-Requires-Root: no
 Homepage: https://forgejo.org/

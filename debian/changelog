@@ -1,3 +1,38 @@
+forgejo (1:17.0.2+mldsa2-4) UNRELEASED; urgency=medium
+
+  * Build from this estate's fork of Forgejo instead of a release tarball
+    plus patches/forgejo/*.patch. The source content is unchanged -- the
+    fork's tree was compared file by file against the patched tarball tree
+    and is byte-identical on every file either patch touched -- so this
+    revision builds the same program a different way. What changes is where
+    the changes are maintained: a patch file has no history, no ancestry with
+    upstream and nothing to open a pull request from, and refreshing one
+    across a release meant hand-editing a diff through a pair of pristine and
+    work directories.
+  * Pin the fork by immutable tag and assert its commit, the same belt and
+    braces as debian/upstream-crypto-cl. debian/upstream-fork replaces
+    debian/upstream-tarball; patches/ and its series file are gone, and so is
+    the patch build-dependency.
+  * Build the frontend, and build-depend on nodejs and npm for it. The
+    release tarball shipped public/assets already built and a git tree does
+    not, and TAGS carries bindata, so a backend built without it would embed
+    an empty public/assets and serve a forge with no stylesheet. Measured
+    before accepting the cost: at v17.0.2 the frontend build produces all 636
+    asset files BYTE-IDENTICAL to upstream's released ones, so nothing is
+    given up. Resolute's own nodejs 22.22.1 and npm 9.2.0 are enough.
+  * Stop deleting vendor/. Upstream does not commit one; it came from the
+    release tarball, and this file discarded it anyway because of the
+    x/crypto replacement.
+  * Rename this repository to forgejo-debian, matching forgejo-runner-debian
+    and every other packaging repository here, and leave the bare
+    pillarsdotnet/forgejo name to the fork it now builds from.
+  * Fetch the fork with a token configured as an http.<host>/.extraheader by
+    the workflow, so debian/rules carries no credentials and none reaches a
+    command line. That needs secrets.REPO_READ rather than the job's own
+    token, which is scoped to this repository only.
+
+ -- Robert August Vincent II (Bob) <pillarsdotnet@gmail.com>  Thu, 17 Dec 2026 23:44:42 -0500
+
 forgejo (1:17.0.2+mldsa2-3) UNRELEASED; urgency=medium
 
   * Extend patches/forgejo/0002 so one runner can be given first refusal on a
