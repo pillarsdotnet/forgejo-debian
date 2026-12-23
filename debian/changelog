@@ -1,3 +1,35 @@
+forgejo (1:17.0.2+mldsa4-1) UNRELEASED; urgency=medium
+
+  * Build the fork's instance-wide job view, tagged bobbalisa/v17.0.2-mldsa4.
+    /admin/actions/runners/all lists every job that is waiting, running or
+    blocked, plus those that finished recently, with the runner that took
+    each one. Forgejo lists action tasks a runner at a time, so on an estate
+    with several runners "what is running right now, and where" could not be
+    answered without opening every runner in turn.
+  * This replaces a static page served outside the forge. Until now that
+    path was nginx serving a snapshot a systemd timer rewrote every ten
+    seconds, with an address allow list as its only gate -- so the view was
+    unavailable from outside the LAN and available to anything inside it,
+    and it named every private repository that had run a job. Served from
+    here it is behind the admin check like every other page in the group:
+    the session decides, not the address. roles/forgejo in bobbalisa_public
+    retires the snapshot, its unit and timer once this package is deployed,
+    and not before.
+  * Two new [actions] settings, ALL_JOBS_RECENT and ALL_JOBS_LIMIT,
+    defaulting to 30m and 200. They are the values the static page was
+    configured with, so an app.ini that says nothing keeps the behaviour the
+    host already had. ALL_JOBS_RECENT = 0 means "active jobs only" and is
+    kept rather than replaced by the default; ALL_JOBS_LIMIT = 0 would
+    render an empty page and falls back instead.
+  * No schema change. The view asks two ordinary queries of action_run_job
+    and resolves the runner through action_task, so this package carries no
+    migration and is not one-way the way mldsa3 was.
+  * The upstream version component moves rather than the revision, because
+    the patch set changed and Forgejo did not -- the rule README.md states
+    for +mldsaN.
+
+ -- Robert August Vincent II (Bob) <pillarsdotnet@gmail.com>  Tue, 23 Dec 2026 10:40:00 -0500
+
 forgejo (1:17.0.2+mldsa3-1) UNRELEASED; urgency=medium
 
   * Build the fork's runner-order commit, tagged bobbalisa/v17.0.2-mldsa3.
