@@ -24,12 +24,18 @@
 # building something else - the same belt and braces as
 # debian/upstream-crypto-cl.
 #
-# THE FETCH NEEDS CREDENTIALS, because the fork is private while the forge is.
-# debian/rules carries none: it runs a plain git fetch, and
-# .forgejo/workflows/registry.yml configures a token for the host beforehand
-# as an http.<host>/.extraheader, the way Crosspoint and claude-code already
-# do it. As a header rather than in a URL, nothing has to be escaped and no
-# later command can leak it by printing a remote.
+# THE FETCH NEEDS NO CREDENTIALS. The fork was made public on 2026-12-23 and
+# debian/rules runs a plain anonymous git fetch, verified from outside the LAN
+# with no credential configured at all.
+#
+# It needed one until then, and the attempt to supply one is worth recording
+# rather than deleting: registry.yml minted an Actions id token and offered it
+# as http.<host>/.extraheader, which the forge refused. The same id token
+# publishes to the package registry in every repository here, so the shape was
+# not the problem -- the packages API validates an authorized integration and
+# the git transport does not. The two working precedents in this estate,
+# Crosspoint and claude-code, both present a real access token there. Making
+# the fork public removed the need for either.
 #
 # "upstream" is the Forgejo release the fork branches from. It is what the
 # binary reports, through FORGEJO_VERSION in debian/rules, and it is not read
