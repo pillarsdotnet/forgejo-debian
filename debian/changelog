@@ -1,3 +1,22 @@
+forgejo (1:17.0.2+mldsa5-1) UNRELEASED; urgency=medium
+
+  * Link the runners page and the instance-wide job view, tagged
+    bobbalisa/v17.0.2-mldsa5. /admin/actions/runners/all had no route in
+    from the UI - it was reachable only by typing the path, or from the
+    navbar link roles/forgejo writes - so the runners page now offers it and
+    the job view offers the way back.
+  * The link is admin-only. runner_list.tmpl is shared with the organisation
+    and repository settings pages while the target is not, so it is gated on
+    PageIsAdmin, which the admin-required middleware sets and which
+    routers/web/shared/actions/runners.go already uses to pick the admin
+    templates. Ungated, an organisation owner would be offered a link that
+    redirects them to the login page.
+  * No locale change: both labels reuse keys that already exist, so nothing
+    is untranslated in the other 40 locales.
+  * Templates only. No Go, no schema change, no new setting.
+
+ -- Robert August Vincent II (Bob) <pillarsdotnet@gmail.com>  Wed, 23 Dec 2026 12:24:20 -0500
+
 forgejo (1:17.0.2+mldsa4-1) UNRELEASED; urgency=medium
 
   * Build the fork's instance-wide job view, tagged bobbalisa/v17.0.2-mldsa4.

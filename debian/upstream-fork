@@ -45,6 +45,6 @@
 # Bumping Forgejo is now: rebase the fork onto the new tag, push it, tag it,
 # and edit the three lines below plus debian/changelog.
 url https://forgejo.bobbalisa.org/pillarsdotnet/forgejo.git
-ref refs/tags/bobbalisa/v17.0.2-mldsa4
-commit 8ca46b7bf886737eeb2c3f2b4509796ad91f0b91
+ref refs/tags/bobbalisa/v17.0.2-mldsa5
+commit 6b730bd02178a4a3701dfb2ac45d5870def6895a
 upstream 17.0.2
