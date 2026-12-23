@@ -180,7 +180,8 @@ forgejo (1:17.0.2+mldsa2-1) UNRELEASED; urgency=medium
     available instead of answering "nothing to do" at once. The patch set
     revision is bumped rather than the upstream version, per README.md:
     Forgejo has not moved, this packaging's patch series has.
-  * What it buys on racknerd: the runner asked 8640 times a day at the 10s
+  * What it buys on a runner host: the runner asked 8640 times a day at the
+    10s
     fetch_interval set on 2026-12-05, and a job waited up to 10s to start.
     With [actions] FETCH_TASK_WAIT_TIMEOUT set, the request is held instead
     and a job starts as soon as it exists.
@@ -238,7 +239,7 @@ forgejo (1:17.0.2+mldsa1-1) UNRELEASED; urgency=medium
     ssh-mldsa44-ed25519 public key is accepted. The series version suffix
     is added at build time by .forgejo/registry-upload and never
     committed.
-  * Replaces the hand-built binary that has been running on racknerd since
+  * Replaces the hand-built binary that has been running on a runner host since
     2026-11-30 as 17.0.0+gitea-1.22.0.mldsa-pq1. That one was built in a
     scratch directory which has since been cleaned, so nothing could
     rebuild it; this package is that recipe, committed.

@@ -13,7 +13,8 @@ ML-DSA-44 and Ed25519 composite algorithm that OpenSSH 10.6 generates; a
 release `Forgejo` rejects such a key and no `app.ini` setting admits it. The
 second holds a runner's task request open until there is a job for it,
 instead of answering "nothing to do" at once. The third gives one runner
-first refusal on a job, so that `homelab` takes the work it has capacity for
+first refusal on a job, so that the largest runner takes the work it has
+capacity for
 and the smaller machines take the overflow. The result is a Debian package in
 the
 [package registry](https://forgejo.bobbalisa.org/pillarsdotnet/-/packages),
@@ -133,7 +134,7 @@ curl -sS -o /dev/null -w '%{time_total}s %{http_code}\n' --max-time 40 \
 **Run it only when no job is waiting.** It authenticates as the runner, so a
 task that is available will be handed to `curl` and claimed by a client that
 will never execute it, leaving the job stranded until the zombie-task
-timeout. Measured on `racknerd` 2026-12-05, with the queue empty: 25.11s
+timeout. Measured on a runner host 2026-12-05, with the queue empty: 25.11s
 and 25.16s against a 25s setting.
 
 What the hold is worth is a latency question, and the forge's own database
